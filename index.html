@@ -6,21 +6,36 @@
 <title>Lovely Creations QR Scanner</title>
 <script src="https://unpkg.com/html5-qrcode"></script>
 <style>
-body{font-family:Arial;background:#f2f4f7;margin:0;padding:20px;text-align:center}
-.card{max-width:450px;margin:30px auto;background:white;padding:22px;border-radius:14px;box-shadow:0 2px 12px #ccc}
-button{background:#16803c;color:white;border:0;padding:14px 22px;border-radius:8px;font-size:17px;margin:8px;cursor:pointer}
+body{font-family:Arial;background:#f2f4f7;margin:0;padding:15px;text-align:center;color:#222}
+.card{max-width:450px;margin:20px auto;background:white;padding:20px;border-radius:14px;box-shadow:0 2px 12px #ccc}
+button{background:#16803c;color:white;border:0;padding:13px 16px;border-radius:8px;font-size:15px;margin:6px;cursor:pointer}
+.mode{background:#2455a4}
+.stop{background:#b42318}
+input{width:90%;padding:12px;margin:8px 0;border:1px solid #ccc;border-radius:7px;font-size:16px;box-sizing:border-box}
 #reader{width:100%;margin:18px auto}
-#result{font-size:18px;font-weight:bold;overflow-wrap:anywhere}
+#result{font-size:17px;font-weight:bold;overflow-wrap:anywhere;line-height:1.6}
+.hidden{display:none}
 </style>
 </head>
 <body>
+
 <div class="card">
 <h2>Lovely Creations</h2>
-<p>Live QR Code Scanner</p>
+<p>Select Scanner</p>
+
+<button class="mode" onclick="selectMode('billing')">BILLING SCANNER</button>
+<button class="mode" onclick="selectMode('price')">PURCHASE RATE SCANNER</button>
+
+<div id="priceLogin" class="hidden">
+<p><b>Admin PIN</b></p>
+<input type="password" id="adminPin" placeholder="Admin PIN">
+</div>
+
 <div id="reader"></div>
-<div id="result">Camera start karne ke liye button dabayein</div>
+<div id="result">Pehle Scanner select karein.</div>
+
 <button onclick="startScanner()">START SCANNER</button>
-<button onclick="stopScanner()">STOP CAMERA</button>
+<button class="stop" onclick="stopScanner()">STOP CAMERA</button>
 </div>
 
 <script>
@@ -30,71 +45,135 @@ let activeScript = null;
 let lastCode = "";
 let lastTime = 0;
 let requestTimer = null;
+let currentMode = "";
 
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzR0CXj_PhzJ0W1Nw-TTazyIGXbF_5Nyg73SrBgGMNu3PvKZAsnO60zk_YzM-vmzqYsNA/exec";
 
+function selectMode(mode) {
+  currentMode = mode;
+  document.getElementById("priceLogin").classList.toggle("hidden", mode !== "price");
+
+  document.getElementById("result").innerText =
+    mode === "billing"
+      ? "Billing Scanner selected. Start Scanner dabayein."
+      : "Purchase Rate Scanner selected. Admin PIN daal kar scan karein.";
+
+  lastCode = "";
+  lastTime = 0;
+}
+
 function finishScan(message) {
   clearTimeout(requestTimer);
+
   if (activeScript) {
     activeScript.remove();
     activeScript = null;
   }
+
   document.getElementById("result").innerText = message;
   busy = false;
 }
 
 window.lcScanCallback = function(result) {
   if (result && result.success) {
-    finishScan("SUCCESS! Product Code " + result.code + " save ho gaya. Agla QR dikhayein.");
+    finishScan("SUCCESS! Product Code " + result.code +
+      " Billing mein save ho gaya. Agla QR dikhayein.");
   } else {
-    finishScan("Save Error: " + (result?.message || "Dobara try karein."));
+    finishScan("Billing Save Error: " +
+      (result?.message || "Dobara try karein."));
+  }
+};
+
+window.lcPriceCallback = function(result) {
+  if (result && result.success && result.product) {
+    const p = result.product;
+
+    let message =
+      "PRODUCT DETAILS\n" +
+      "Product Name: " + p.name + "\n" +
+      "Product Code: " + p.code + "\n" +
+      "MRP: Rs. " + p.mrp + "\n" +
+      "Sale Price: Rs. " + p.salePrice;
+
+    if (p.isAdmin) {
+      message += "\nPURCHASE RATE: Rs. " + p.purchaseRate;
+    } else {
+      message += "\nPurchase Rate dekhne ke liye Admin PIN daliye.";
+    }
+
+    finishScan(message);
+  } else {
+    finishScan("Product Error: " +
+      (result?.message || "Product nahi mila."));
   }
 };
 
 function sendScanToSheet(decodedText) {
-  let match = String(decodedText).match(/Product Code:\s*([A-Za-z0-9_-]+)/i);
-  let code = match ? match[1].trim() : String(decodedText).trim();
+  const match = String(decodedText).match(/Product Code:\s*([A-Za-z0-9_-]+)/i);
+  const code = match ? match[1].trim() : String(decodedText).trim();
 
   if (!code) {
     finishScan("QR mein Product Code nahi mila.");
     return;
   }
 
-  document.getElementById("result").innerText =
-    "Product Code " + code + " save ho raha hai...";
+  const callback = currentMode === "price"
+    ? "lcPriceCallback"
+    : "lcScanCallback";
 
-  const scanId = "LC" + Date.now() + Math.random().toString(36).slice(2,7);
+  let url = WEB_APP_URL +
+    "?action=" + (currentMode === "price" ? "price" : "scan") +
+    "&code=" + encodeURIComponent(code) +
+    "&callback=" + callback;
+
+  if (currentMode === "billing") {
+    const scanId = "LC" + Date.now() + Math.random().toString(36).slice(2,7);
+    url += "&scanId=" + encodeURIComponent(scanId) +
+      "&device=Mobile";
+
+    document.getElementById("result").innerText =
+      "Product Code " + code + " Billing mein save ho raha hai...";
+  } else {
+    const pin = document.getElementById("adminPin").value;
+    url += "&pin=" + encodeURIComponent(pin);
+
+    document.getElementById("result").innerText =
+      "Product details load ho rahi hain...";
+  }
 
   activeScript = document.createElement("script");
-  activeScript.src = WEB_APP_URL +
-    "?action=scan" +
-    "&code=" + encodeURIComponent(code) +
-    "&scanId=" + encodeURIComponent(scanId) +
-    "&device=Mobile" +
-    "&callback=lcScanCallback";
+  activeScript.src = url;
 
   activeScript.onerror = function() {
-    finishScan("Connection Error. Internet check karein aur dobara scan karein.");
+    finishScan("Connection Error. Internet check karein.");
   };
 
   document.body.appendChild(activeScript);
 
   requestTimer = setTimeout(function() {
-    finishScan("Response nahi mila. Internet check karke dobara try karein.");
+    finishScan("Response nahi mila. Dobara try karein.");
   }, 15000);
 }
 
 async function startScanner() {
   try {
+    if (!currentMode) {
+      document.getElementById("result").innerText =
+        "Pehle Billing ya Purchase Rate Scanner select karein.";
+      return;
+    }
+
     if (typeof Html5Qrcode === "undefined") {
-      document.getElementById("result").innerText = "Scanner library load nahi hui.";
+      document.getElementById("result").innerText =
+        "Scanner library load nahi hui.";
       return;
     }
 
     if (!scanner) scanner = new Html5Qrcode("reader");
     if (scanner.isScanning) return;
 
-    document.getElementById("result").innerText = "Camera start ho raha hai...";
+    document.getElementById("result").innerText =
+      "Camera start ho raha hai...";
 
     const cameras = await Html5Qrcode.getCameras();
 
@@ -103,18 +182,19 @@ async function startScanner() {
       return;
     }
 
-    const camera = cameras.find(c => /back|rear|environment/i.test(c.label))
-      || cameras[cameras.length - 1];
+    const camera = cameras.find(c =>
+      /back|rear|environment/i.test(c.label)
+    ) || cameras[cameras.length - 1];
 
     await scanner.start(
       camera.id,
-      { fps: 10, qrbox: { width: 230, height: 230 } },
+      {fps:10, qrbox:{width:230,height:230}},
       function(decodedText) {
         if (busy) return;
 
-        const now = Date.now();
         const match = String(decodedText).match(/Product Code:\s*([A-Za-z0-9_-]+)/i);
         const code = match ? match[1].trim() : String(decodedText).trim();
+        const now = Date.now();
 
         if (code === lastCode && now - lastTime < 2000) return;
 
@@ -129,10 +209,11 @@ async function startScanner() {
     );
 
     document.getElementById("result").innerText =
-      "Scanner ready. Pehla QR dikhayein.";
+      "Camera ready. QR code dikhayein.";
 
   } catch(e) {
-    document.getElementById("result").innerText = "Camera Error: " + e;
+    document.getElementById("result").innerText =
+      "Camera Error: " + e;
   }
 }
 
@@ -140,7 +221,8 @@ async function stopScanner() {
   try {
     if (scanner && scanner.isScanning) {
       await scanner.stop();
-      document.getElementById("result").innerText = "Camera band ho gaya.";
+      document.getElementById("result").innerText =
+        "Camera band ho gaya.";
     }
   } catch(e) {
     document.getElementById("result").innerText = "Error: " + e;
