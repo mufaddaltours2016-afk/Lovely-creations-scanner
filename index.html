@@ -8,10 +8,9 @@
 <style>
 body{font-family:Arial;background:#f2f4f7;margin:0;padding:20px;text-align:center}
 .card{max-width:450px;margin:30px auto;background:white;padding:22px;border-radius:14px;box-shadow:0 2px 12px #ccc}
-h2{color:#222}
 button{background:#16803c;color:white;border:0;padding:14px 22px;border-radius:8px;font-size:17px;margin:8px;cursor:pointer}
 #reader{width:100%;margin:18px auto}
-#result{font-size:20px;font-weight:bold;overflow-wrap:anywhere}
+#result{font-size:18px;font-weight:bold;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -27,77 +26,101 @@ button{background:#16803c;color:white;border:0;padding:14px 22px;border-radius:8
 <script>
 let scanner = null;
 let busy = false;
+let activeScript = null;
+let lastCode = "";
+let lastTime = 0;
+let requestTimer = null;
 
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzR0CXj_PhzJ0W1Nw-TTazyIGXbF_5Nyg73SrBgGMNu3PvKZAsnO60zk_YzM-vmzqYsNA/exec";
 
-window.lcScanCallback = function(result) {
-  document.getElementById("result").innerText =
-    result && result.success
-      ? "SUCCESS! Product Code " + result.code + " Google Sheet mein save ho gaya."
-      : "Save Error: " + (result.message || "Dobara try karein.");
-
+function finishScan(message) {
+  clearTimeout(requestTimer);
+  if (activeScript) {
+    activeScript.remove();
+    activeScript = null;
+  }
+  document.getElementById("result").innerText = message;
   busy = false;
+}
+
+window.lcScanCallback = function(result) {
+  if (result && result.success) {
+    finishScan("SUCCESS! Product Code " + result.code + " save ho gaya. Agla QR dikhayein.");
+  } else {
+    finishScan("Save Error: " + (result?.message || "Dobara try karein."));
+  }
 };
 
 function sendScanToSheet(decodedText) {
   let match = String(decodedText).match(/Product Code:\s*([A-Za-z0-9_-]+)/i);
   let code = match ? match[1].trim() : String(decodedText).trim();
 
+  if (!code) {
+    finishScan("QR mein Product Code nahi mila.");
+    return;
+  }
+
   document.getElementById("result").innerText =
     "Product Code " + code + " save ho raha hai...";
 
-  const scanId = "LC" + Date.now();
+  const scanId = "LC" + Date.now() + Math.random().toString(36).slice(2,7);
 
-  const script = document.createElement("script");
-  script.src = WEB_APP_URL +
+  activeScript = document.createElement("script");
+  activeScript.src = WEB_APP_URL +
     "?action=scan" +
     "&code=" + encodeURIComponent(code) +
     "&scanId=" + encodeURIComponent(scanId) +
-    "&device=" + encodeURIComponent("Mobile") +
+    "&device=Mobile" +
     "&callback=lcScanCallback";
 
-  script.onerror = function() {
-    document.getElementById("result").innerText =
-      "Connection Error. Dobara scan karein.";
-    busy = false;
-    script.remove();
+  activeScript.onerror = function() {
+    finishScan("Connection Error. Internet check karein aur dobara scan karein.");
   };
 
-  document.body.appendChild(script);
+  document.body.appendChild(activeScript);
+
+  requestTimer = setTimeout(function() {
+    finishScan("Response nahi mila. Internet check karke dobara try karein.");
+  }, 15000);
 }
 
 async function startScanner() {
   try {
     if (typeof Html5Qrcode === "undefined") {
-      document.getElementById("result").innerText =
-        "Scanner library load nahi hui.";
+      document.getElementById("result").innerText = "Scanner library load nahi hui.";
       return;
     }
 
     if (!scanner) scanner = new Html5Qrcode("reader");
     if (scanner.isScanning) return;
 
-    document.getElementById("result").innerText =
-      "Camera permission allow karein...";
+    document.getElementById("result").innerText = "Camera start ho raha hai...";
 
     const cameras = await Html5Qrcode.getCameras();
 
     if (!cameras.length) {
-      document.getElementById("result").innerText =
-        "Camera nahi mila.";
+      document.getElementById("result").innerText = "Camera nahi mila.";
       return;
     }
 
-    const camera = cameras.find(c =>
-      /back|rear|environment/i.test(c.label)
-    ) || cameras[cameras.length - 1];
+    const camera = cameras.find(c => /back|rear|environment/i.test(c.label))
+      || cameras[cameras.length - 1];
 
     await scanner.start(
       camera.id,
       { fps: 10, qrbox: { width: 230, height: 230 } },
       function(decodedText) {
         if (busy) return;
+
+        const now = Date.now();
+        const match = String(decodedText).match(/Product Code:\s*([A-Za-z0-9_-]+)/i);
+        const code = match ? match[1].trim() : String(decodedText).trim();
+
+        if (code === lastCode && now - lastTime < 2000) return;
+
         busy = true;
+        lastCode = code;
+        lastTime = now;
 
         if (navigator.vibrate) navigator.vibrate(150);
         sendScanToSheet(decodedText);
@@ -106,11 +129,10 @@ async function startScanner() {
     );
 
     document.getElementById("result").innerText =
-      "Scanner ready. QR code dikhayein.";
+      "Scanner ready. Pehla QR dikhayein.";
 
   } catch(e) {
-    document.getElementById("result").innerText =
-      "Camera Error: " + e;
+    document.getElementById("result").innerText = "Camera Error: " + e;
   }
 }
 
@@ -118,12 +140,10 @@ async function stopScanner() {
   try {
     if (scanner && scanner.isScanning) {
       await scanner.stop();
-      document.getElementById("result").innerText =
-        "Camera band ho gaya.";
+      document.getElementById("result").innerText = "Camera band ho gaya.";
     }
   } catch(e) {
-    document.getElementById("result").innerText =
-      "Error: " + e;
+    document.getElementById("result").innerText = "Error: " + e;
   }
 }
 </script>
